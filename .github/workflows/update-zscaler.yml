@@ -49,7 +49,7 @@ jobs:
           zpa_v4 = list(ipaddress.collapse_addresses(zpa_v4))
           zpa_v6 = list(ipaddress.collapse_addresses(zpa_v6))
           assert len(zpa_v4) >= 100, f"Suspiciously small ZPA IPv4 list: {len(zpa_v4)}"
-          (OUT_DIR / "zscaler-zpa.list").write_text(
+          (OUT_DIR / "zscaler-zscloud-zpa.list").write_text(
               "\n".join([str(n) for n in zpa_v4] + [str(n) for n in zpa_v6]) + "\n",
               encoding="utf-8",
           )
@@ -71,13 +71,13 @@ jobs:
           collect_v6(cenr)
           cenr_v6 = list(ipaddress.collapse_addresses(cenr_v6))
           assert len(cenr_v6) >= 20, f"Suspiciously small CENR IPv6 list: {len(cenr_v6)}"
-          (OUT_DIR / "zscaler-cenr-ipv6.list").write_text(
+          (OUT_DIR / "zscaler-zscloud-cenr-ipv6.list").write_text(
               "\n".join(str(n) for n in cenr_v6) + "\n",
               encoding="utf-8",
           )
 
-          print(f"zscaler-zpa.list: {len(zpa_v4)} IPv4 + {len(zpa_v6)} IPv6")
-          print(f"zscaler-cenr-ipv6.list: {len(cenr_v6)} IPv6")
+          print(f"zscaler-zscloud-zpa.list: {len(zpa_v4)} IPv4 + {len(zpa_v6)} IPv6")
+          print(f"zscaler-zscloud-cenr-ipv6.list: {len(cenr_v6)} IPv6")
           PY
 
       - name: Commit if changed
