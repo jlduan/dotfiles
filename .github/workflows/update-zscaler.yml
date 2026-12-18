@@ -1,0 +1,94 @@
+name: Update Zscaler IP Lists
+
+on:
+  schedule:
+    - cron: "23 4 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: update-zscaler-ip-lists
+  cancel-in-progress: false
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: development
+
+      - name: Fetch and collapse Zscaler ZPA and CENR IPv6 CIDRs
+        run: |
+          python3 - << 'PY'
+          import ipaddress, json, pathlib, time, urllib.request
+
+          OUT_DIR = pathlib.Path("cHJveHk=/Y2xhc2g=")
+          OUT_DIR.mkdir(parents=True, exist_ok=True)
+
+          def fetch_json(url):
+              for attempt in range(3):
+                  try:
+                      req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
+                      with urllib.request.urlopen(req, timeout=20) as r:
+                          return json.loads(r.read().decode("utf-8"))
+                  except Exception:
+                      if attempt == 2:
+                          raise
+                      time.sleep(5 * (attempt + 1))
+
+          # 1. ZPA (IPv4 + IPv6)
+          zpa = fetch_json("https://config.zscaler.com/api/zscloud.net/zpa/json")
+          zpa_v4, zpa_v6 = [], []
+          for item in zpa.get("content", []):
+              for raw in item.get("IPs", []):
+                  net = ipaddress.ip_network(str(raw).strip(), strict=False)
+                  (zpa_v4 if net.version == 4 else zpa_v6).append(net)
+          zpa_v4 = list(ipaddress.collapse_addresses(zpa_v4))
+          zpa_v6 = list(ipaddress.collapse_addresses(zpa_v6))
+          assert len(zpa_v4) >= 100, f"Suspiciously small ZPA IPv4 list: {len(zpa_v4)}"
+          (OUT_DIR / "zscaler-zpa.list").write_text(
+              "\n".join([str(n) for n in zpa_v4] + [str(n) for n in zpa_v6]) + "\n",
+              encoding="utf-8",
+          )
+
+          # 2. CENR IPv6 only (closes IPv6 gap without pulling China IPv4 CENR POPs)
+          cenr = fetch_json("https://config.zscaler.com/api/zscloud.net/cenr/json")
+          cenr_v6 = []
+          def collect_v6(obj):
+              if isinstance(obj, dict):
+                  if isinstance(obj.get("range"), str):
+                      net = ipaddress.ip_network(obj["range"].strip(), strict=False)
+                      if net.version == 6:
+                          cenr_v6.append(net)
+                  for v in obj.values():
+                      collect_v6(v)
+              elif isinstance(obj, list):
+                  for x in obj:
+                      collect_v6(x)
+          collect_v6(cenr)
+          cenr_v6 = list(ipaddress.collapse_addresses(cenr_v6))
+          assert len(cenr_v6) >= 20, f"Suspiciously small CENR IPv6 list: {len(cenr_v6)}"
+          (OUT_DIR / "zscaler-cenr-ipv6.list").write_text(
+              "\n".join(str(n) for n in cenr_v6) + "\n",
+              encoding="utf-8",
+          )
+
+          print(f"zscaler-zpa.list: {len(zpa_v4)} IPv4 + {len(zpa_v6)} IPv6")
+          print(f"zscaler-cenr-ipv6.list: {len(cenr_v6)} IPv6")
+          PY
+
+      - name: Commit if changed
+        run: |
+          TARGETS="cHJveHk=/Y2xhc2g=/zscaler-zpa.list cHJveHk=/Y2xhc2g=/zscaler-cenr-ipv6.list"
+          if [ -z "$(git status --porcelain -- $TARGETS)" ]; then
+            echo "No CIDR changes."
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add $TARGETS
+          git commit -m "chore(zscaler): update zscloud.net ZPA and CENR IPv6 CIDR lists"
+          git push origin HEAD:development
