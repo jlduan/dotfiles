@@ -82,7 +82,7 @@ jobs:
 
       - name: Commit if changed
         run: |
-          TARGETS="cHJveHk=/Y2xhc2g=/zscaler-zpa.list cHJveHk=/Y2xhc2g=/zscaler-cenr-ipv6.list"
+          TARGETS="cHJveHk=/Y2xhc2g=/zscaler-zscloud-zpa.list cHJveHk=/Y2xhc2g=/zscaler-zscloud-cenr-ipv6.list"
           if [ -z "$(git status --porcelain -- $TARGETS)" ]; then
             echo "No CIDR changes."
             exit 0
