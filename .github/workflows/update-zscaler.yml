@@ -1,4 +1,4 @@
-name: Update Zscaler ZPA IP List
+name: Update Zscaler zscloud.net ZPA IP List
 
 on:
   schedule:
@@ -9,24 +9,26 @@ permissions:
   contents: write
 
 concurrency:
-  group: update-zscaler-ip-lists
+  group: update-zscaler
   cancel-in-progress: false
 
 jobs:
   update:
     runs-on: ubuntu-latest
+    env:
+      TARGET: cHJveHk=/Y2xhc2g=/zscaler-zscloud-zpa.list
     steps:
       - uses: actions/checkout@v4
         with:
           ref: development
 
-      - name: Fetch and collapse Zscaler ZPA CIDRs
+      - name: Fetch and collapse Zscaler zscloud.net ZPA CIDRs
         run: |
           python3 - << 'PY'
-          import ipaddress, json, pathlib, time, urllib.request
+          import ipaddress, json, os, pathlib, time, urllib.request
 
           URL = "https://config.zscaler.com/api/zscloud.net/zpa/json"
-          OUT = pathlib.Path("cHJveHk=/Y2xhc2g=/zscaler-zscloud-zpa.list")
+          OUT = pathlib.Path(os.environ["TARGET"])
 
           for attempt in range(3):
               try:
@@ -47,18 +49,18 @@ jobs:
           zpa_v4 = list(ipaddress.collapse_addresses(zpa_v4))
           zpa_v6 = list(ipaddress.collapse_addresses(zpa_v6))
           assert len(zpa_v4) >= 100, f"Suspiciously small ZPA IPv4 list: {len(zpa_v4)}"
+          assert len(zpa_v6) >= 1, f"Missing ZPA IPv6 ranges: {len(zpa_v6)}"
 
           OUT.parent.mkdir(parents=True, exist_ok=True)
           OUT.write_text(
               "\n".join([str(n) for n in zpa_v4] + [str(n) for n in zpa_v6]) + "\n",
               encoding="utf-8",
           )
-          print(f"zscaler-zscloud-zpa.list: {len(zpa_v4)} IPv4 + {len(zpa_v6)} IPv6")
+          print(f"{OUT.name}: {len(zpa_v4)} IPv4 + {len(zpa_v6)} IPv6")
           PY
 
       - name: Commit if changed
         run: |
-          TARGET="cHJveHk=/Y2xhc2g=/zscaler-zscloud-zpa.list"
           if [ -z "$(git status --porcelain -- "$TARGET")" ]; then
             echo "No CIDR changes."
             exit 0
