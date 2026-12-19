@@ -1,0 +1,177 @@
+name: Update Loon MetaCubeX Rule Lists
+
+on:
+  schedule:
+    - cron: "47 4 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: update-loon-meta-rules
+  cancel-in-progress: false
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    env:
+      OUT_DIR: cHJveHk=/bG9vbg==/meta-rules-dat
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: development
+
+      - name: Fetch and convert MetaCubeX meta-rules-dat lists to Loon format
+        run: |
+          python3 - << 'PY'
+          import concurrent.futures, ipaddress, os, pathlib, time, urllib.request
+
+          BASE_URL = "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/meta/geo"
+          OUT_DIR = pathlib.Path(os.environ["OUT_DIR"])
+
+          GEOSITE = [
+              "private",
+              "category-ads-all",
+              "linkedin",
+              "apple-tvplus",
+              "apple-cn",
+              "apple@cn",
+              "apple",
+              "google-scholar",
+              "youtube",
+              "google",
+              "github",
+              "bing",
+              "microsoft",
+              "openai",
+              "anthropic",
+              "dropbox",
+              "zoom",
+              "steam",
+              "duolingo",
+              "meta",
+              "twitter",
+              "telegram",
+              "tiktok",
+              "discord",
+              "netflix",
+              "disney",
+              "hulu",
+              "primevideo",
+              "hbo",
+              "bbc",
+              "pbs",
+              "sina",
+              "kingsoft",
+              "dji",
+              "tracker",
+              "xiaomi-iot",
+              "xiaomi-ai",
+              "xiaomi",
+              "cn",
+          ]
+
+          GEOIP = [
+              "private",
+              "google",
+              "twitter",
+              "telegram",
+              "netflix",
+              "cn",
+          ]
+
+          MIN_RULES = {
+              ("geosite", "cn"): 1000,
+              ("geosite", "category-ads-all"): 500,
+              ("geoip", "cn"): 1000,
+          }
+
+          def fetch_text(url: str) -> str:
+              for attempt in range(3):
+                  try:
+                      req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
+                      with urllib.request.urlopen(req, timeout=20) as resp:
+                          return resp.read().decode("utf-8")
+                  except Exception:
+                      if attempt == 2:
+                          raise
+                      time.sleep(3 * (attempt + 1))
+              raise RuntimeError(f"Unreachable: {url}")
+
+          def convert_geosite(raw: str) -> list[str]:
+              domains, suffixes, wildcards = set(), set(), set()
+              for line in raw.splitlines():
+                  s = line.strip()
+                  if not s or s.startswith("#"):
+                      continue
+                  if s.startswith("+."):
+                      suffixes.add(f"DOMAIN-SUFFIX,{s[2:]}")
+                  elif s.startswith("."):
+                      wildcards.add(f"DOMAIN-WILDCARD,*{s}")
+                  elif "*" in s:
+                      wildcards.add(f"DOMAIN-WILDCARD,{s}")
+                  else:
+                      domains.add(f"DOMAIN,{s}")
+              return sorted(domains) + sorted(suffixes) + sorted(wildcards)
+
+          def convert_geoip(raw: str) -> list[str]:
+              v4, v6 = [], []
+              for line in raw.splitlines():
+                  s = line.strip()
+                  if not s or s.startswith("#"):
+                      continue
+                  net = ipaddress.ip_network(s, strict=False)
+                  (v4 if net.version == 4 else v6).append(net)
+              v4 = list(ipaddress.collapse_addresses(v4))
+              v6 = list(ipaddress.collapse_addresses(v6))
+              return (
+                  [f"IP-CIDR,{n},no-resolve" for n in v4]
+                  + [f"IP-CIDR6,{n},no-resolve" for n in v6]
+              )
+
+          def process(kind: str, name: str) -> tuple[str, str, int]:
+              url = f"{BASE_URL}/{kind}/{name}.list"
+              raw = fetch_text(url)
+              rules = convert_geosite(raw) if kind == "geosite" else convert_geoip(raw)
+              min_n = MIN_RULES.get((kind, name), 1)
+              assert len(rules) >= min_n, f"{kind}/{name}: only {len(rules)} rules (min {min_n})"
+              out_path = OUT_DIR / kind / f"{name}.list"
+              out_path.parent.mkdir(parents=True, exist_ok=True)
+              out_path.write_text("\n".join(rules) + "\n", encoding="utf-8")
+              return kind, name, len(rules)
+
+          tasks = [("geosite", n) for n in GEOSITE] + [("geoip", n) for n in GEOIP]
+          with concurrent.futures.ThreadPoolExecutor(max_workers=8) as ex:
+              results = list(ex.map(lambda t: process(*t), tasks))
+
+          # Prune stale files removed from GEOSITE / GEOIP
+          expected = {
+              "geosite": {f"{n}.list" for n in GEOSITE},
+              "geoip": {f"{n}.list" for n in GEOIP},
+          }
+          for kind, keep in expected.items():
+              d = OUT_DIR / kind
+              if d.is_dir():
+                  for f in d.glob("*.list"):
+                      if f.name not in keep:
+                          f.unlink()
+                          print(f"Removed stale {kind}/{f.name}")
+
+          total = sum(c for _, _, c in results)
+          print(f"Converted {len(results)} lists ({total} total rules)")
+          for kind, name, count in results:
+              print(f"  {kind}/{name}.list: {count}")
+          PY
+
+      - name: Commit if changed
+        run: |
+          if [ -z "$(git status --porcelain -- "$OUT_DIR")" ]; then
+            echo "No rule changes."
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A "$OUT_DIR"
+          git commit -m "chore(loon): update meta-rules-dat rulesets"
+          git push origin HEAD:development
